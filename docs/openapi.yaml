@@ -1,0 +1,246 @@
+openapi: 3.0.3
+info:
+  title: Trending Searches Service API
+  version: 1.0.0
+  description: |
+    HTTP API сервиса популярных поисковых запросов. Основной API работает на порту 8080.
+    Метрики Prometheus намеренно вынесены на отдельный порт 9090 и не входят в публичный API.
+servers:
+  - url: http://localhost:8080
+    description: Локальный API-сервер
+tags:
+  - name: top
+    description: Получение популярных поисковых запросов
+  - name: stoplist
+    description: Управление горячим стоп-листом
+  - name: probes
+    description: Health/readiness probes
+paths:
+  /top:
+    get:
+      tags: [top]
+      summary: Получить популярные поисковые запросы
+      description: Возвращает заранее рассчитанный Top-N snapshot за последние пять минут. Ручка не сканирует шарды во время HTTP-запроса.
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: Количество элементов в ответе.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 10
+      responses:
+        "200":
+          description: Текущий Top-N snapshot.
+          headers:
+            Cache-Control:
+              description: Клиентское кеширование на 1 секунду.
+              schema:
+                type: string
+                example: public, max-age=1
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TopSnapshot"
+              example:
+                items:
+                  - query: кроссовки nike
+                    count: 1523
+                  - query: платье летнее
+                    count: 891
+                generated_at: "2026-05-23T12:34:56Z"
+        "400":
+          description: Некорректный limit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: limit must be between 1 and 100
+  /stoplist:
+    get:
+      tags: [stoplist]
+      summary: Получить стоп-лист
+      description: Возвращает все нормализованные элементы стоп-листа в лексикографическом порядке.
+      responses:
+        "200":
+          description: Текущий стоп-лист.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StopWordListResponse"
+              example:
+                items: ["viagra", "casino"]
+    post:
+      tags: [stoplist]
+      summary: Добавить слово в стоп-лист
+      description: Добавляет слово или фразу в in-memory стоп-лист без рестарта сервиса.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StopWordRequest"
+            example:
+              word: viagra
+      responses:
+        "201":
+          description: Слово добавлено.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StopWordMutationResponse"
+              example:
+                word: viagra
+                added: true
+        "400":
+          description: Некорректное тело запроса.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              examples:
+                invalidJson:
+                  value:
+                    error: invalid json
+                emptyWord:
+                  value:
+                    error: word is required
+  /stoplist/{word}:
+    delete:
+      tags: [stoplist]
+      summary: Удалить слово из стоп-листа
+      description: Удаляет слово или фразу из in-memory стоп-листа.
+      parameters:
+        - name: word
+          in: path
+          required: true
+          description: Слово или фраза для удаления.
+          schema:
+            type: string
+          example: viagra
+      responses:
+        "200":
+          description: Слово удалено.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StopWordMutationResponse"
+              example:
+                word: viagra
+                removed: true
+        "404":
+          description: Слова нет в стоп-листе.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+              example:
+                error: word not found
+  /health:
+    get:
+      tags: [probes]
+      summary: Liveness probe
+      description: Возвращает ok, если HTTP-процесс жив.
+      responses:
+        "200":
+          description: Сервис жив.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: ok
+  /ready:
+    get:
+      tags: [probes]
+      summary: Readiness probe
+      description: Возвращает 503 до завершения warmup или принятия degraded startup.
+      responses:
+        "200":
+          description: Сервис готов принимать трафик.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: ready
+        "503":
+          description: Сервис еще прогревается.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusResponse"
+              example:
+                status: warming_up
+components:
+  schemas:
+    QueryCount:
+      type: object
+      required: [query, count]
+      properties:
+        query:
+          type: string
+          example: кроссовки nike
+        count:
+          type: integer
+          format: int64
+          example: 1523
+    TopSnapshot:
+      type: object
+      required: [items, generated_at]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/QueryCount"
+        generated_at:
+          type: string
+          format: date-time
+          example: "2026-05-23T12:34:56Z"
+    StopWordRequest:
+      type: object
+      required: [word]
+      properties:
+        word:
+          type: string
+          minLength: 1
+          example: viagra
+    StopWordMutationResponse:
+      type: object
+      required: [word]
+      properties:
+        word:
+          type: string
+          example: viagra
+        added:
+          type: boolean
+          example: true
+        removed:
+          type: boolean
+          example: true
+    StopWordListResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: string
+          example: ["viagra", "casino"]
+    StatusResponse:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          example: ready
+    ErrorResponse:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: string
+          example: invalid json
