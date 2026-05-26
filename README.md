@@ -8,6 +8,7 @@ Go-микросервис для подсчета популярных поис�
 
 ```bash
 docker compose down -v
+cp .env.example .env
 make up
 curl localhost:8080/ready
 curl 'localhost:8080/top?limit=5'
@@ -181,6 +182,48 @@ BenchmarkAggregatorRecord-8    310114099    17.97 ns/op    0 B/op    0 allocs/op
 ```
 
 Фактические числа зависят от CPU, но hot path не аллоцирует.
+
+## Нагрузочное тестирование
+
+Команда:
+
+```bash
+make load-test
+```
+
+Фактически выполняет:
+
+```bash
+hey -n 100000 -c 200 -q 0 'http://localhost:8080/top?limit=10'
+```
+
+Результат локального прогона:
+
+| Метрика | Значение |
+|---|---:|
+| Всего запросов | `100000` |
+| Успешные ответы | `100000 x 200 OK` |
+| Общее время | `2.9634s` |
+| Requests/sec | `33745.0501` |
+| Average latency | `5.9ms` |
+| Fastest | `0.1ms` |
+| Slowest | `88.9ms` |
+| Total data | `6.1 MB` |
+| Size/request | `61 B` |
+
+Latency distribution:
+
+| Percentile | Latency |
+|---|---:|
+| p10 | `3.3ms` |
+| p25 | `4.3ms` |
+| p50 | `5.3ms` |
+| p75 | `6.5ms` |
+| p90 | `8.8ms` |
+| p95 | `10.8ms` |
+| p99 | `17.4ms` |
+
+Результат показывает, что read path стабильно выдерживает 200 concurrent readers и больше 33k RPS на локальном стенде. При этом p99 в этом конкретном прогоне выше целевого `5ms`, поэтому это зафиксировано как фактический результат, а не как выполненный SLO.
 
 ## Компромиссы
 
